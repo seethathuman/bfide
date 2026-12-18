@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+
+from logging import log, ERROR, DEBUG
 lazy import struct
 lazy import os
 
@@ -6,47 +8,98 @@ import argparse
 
 # compile_snippet brainfuck snippet
 def compile_snippet(code: str) -> bytes:
+    def add(value: int | list[int], *args: int):
+        if isinstance(value, int):
+            value = [value]
+        value.extend(args)
+        exe.extend(value)
+
     exe: list[int] = []
-    in_loop = ''
+    stack: list[int] = [] # offsets for [.
     for op in code:
-        if in_loop:
-            pass
         match op:
             case '>':
-                exe.append(0xFE) # INC
-                exe.append(0xC0) # /0 EAX
+                add(0x48, 0xFF)  # INC
+                add(0xC0)  # /0 EAX
             case '<':
-                exe.append(0xFE)  # DEC
-                exe.append(0xC8)  # /1 EAX
+                add(0x48, 0xFF)  # DEC
+                add(0xC8)  # /1 EAX
             case '+':
-                exe.append(0xFE)  # INC
-                exe.append(0x00)  # /0 [EAX]
+                add(0xFE)  # INC
+                add(0x00)  # /0 [EAX]
             case '-':
-                exe.append(0xFE)  # DEC
-                exe.append(0x08)  # /1 [EAX]
+                add(0xFE)  # DEC
+                add(0x08)  # /1 [EAX]
             case '[':
-                in_loop = ' '
+                stack.append(len(exe))
+
+                add(0x80)  # CMP      <-- cmp_addr
+                add(0x38)  # /7 EAX,
+                add(0x00)  # 0x00
+
+                add(0x0F, 0x84) # JZ
+                add([b for b in (0).to_bytes(4, byteorder="little")]) # rel32
+            case ']':
+                if not stack:
+                    log(ERROR, f'Unmatched ] at 0x{len(exe)}')
+                    continue
+
+                cmp_addr = stack.pop()
+                jmp_addr = len(exe)
+
+                offset = (jmp_addr + 5) - cmp_addr
+                skip_addr = offset - 9
+
+                add(0xE9)  # JMP      <-- jmp_addr
+                add([b for b in (-offset).to_bytes(4, byteorder="little", signed=True)])  # rel32
+
+
+                exe[cmp_addr + 5:cmp_addr+9] = [b for b in skip_addr.to_bytes(4, byteorder="little")]
             case _:
-                print(op, end='')
+                log(DEBUG, f'bad {op}')
+
+    while stack:
+        log(ERROR, f'Unmatched [ at 0x{stack.pop():x}')
     return bytes(exe)
 
 # compile_snippet brainfuck code into ELF binary
 def assemble_elf(code: str) -> bytes:
     exe = compile_snippet(code)
 
+    exe_init = bytearray([
+        0x48, 0xB8, # MOV
+    ])
+    exe_init.extend((0x1000_000).to_bytes(4, byteorder="little"))
+
+    exe_exit = bytearray([
+        0x48, 0x0F, 0xB6, # MOVzx  ; move the selected byte to RDI, sign extended
+        0x07, # RDI, byte [RAX]    ; return code
+
+        0x48, 0x31, # XOR   ; clear rax
+        0xC0, # RAX, RAX
+
+        0xB0, # MOV Al,     ; exit
+        60, # 0x3C (exit)
+
+        0x0F, 0x05, # syscall
+    ])
+
+    exe = exe_init + exe + exe_exit
+
     elf_header = struct.pack(
-        '<B3s BBB8x HHL QQQL HHH HHH',
-        0x7F, 'ELF', # ELF magic
+        '<B3s BBBB 8x HHL QQQI HHH HHH',
+        0x7F, b'ELF', # ELF magic
 
         0x02, # x64 binary
+        0x01, # little endian
         0x01, # ELF version
         0x03, # linux ABI
 
         0x02, # executable file
-        0x03, # x86
+        0x3E, # x86
         0x01, # ELF version
 
-        0x40000000, # entrypoint
+        0x8000_00B0, # entrypoint
         0x40, # program header table offset
         0, # section header table offset
         0, # processor specific flags, 0 for x86
@@ -64,8 +117,8 @@ def assemble_elf(code: str) -> bytes:
         '<LL QQQQQQ',
         1, # load this segment into memory
         0b101, # RX
-        0xB0, # file offset, [0x40 + (0x38 * 2)]
-        0x40000000, # virtual address
+        0, # file offset
+        0x8000_0000, # virtual address
         0, # physical address, unused
         len(exe), # bytes in the file
         len(exe), # bytes in memory
@@ -76,10 +129,10 @@ def assemble_elf(code: str) -> bytes:
         1, # load this segment into memory
         0b110, # RW
         0, # file offset
-        0, # virtual address
+        0x1000_0000, # virtual address
         0, # physical address, unused
         0, # bytes in the file
-        0x3FFFFFFF, # bytes in memory
+        0x6FFF_FFFF, # bytes in memory
         0x1000, # alignment, page size
     )
 
@@ -93,7 +146,7 @@ def main():
     )
     parser.add_argument(
         "input",
-        default="",
+        nargs="?",
         help="Input file path, or program code beginning with an '!'. Read from stdin if not provided.",
     )
     parser.add_argument(
@@ -106,12 +159,20 @@ def main():
 
     args = parser.parse_args()
 
-    program = args.program
-    while args.program == "":
-        try:
-            program += input()
-        except EOFError:
-            break
+    program = ""
+    if args.input:
+        for path in program:
+            if path.startswith("!"):
+                program += path
+                continue
+            with open(path, "r") as f:
+                program += f.read()
+    else:
+        while True:
+            try:
+                program += input()
+            except EOFError:
+                break
 
     data = assemble_elf(program)
     with open(args.output, "wb") as f:
