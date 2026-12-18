@@ -17,6 +17,7 @@ def compile_snippet(code: str) -> bytes:
     exe: list[int] = []
     stack: list[int] = [] # offsets for [.
     for op in code:
+        print(op, end='')
         match op:
             case '>':
                 add(0x48, 0xFF)  # INC
@@ -161,11 +162,10 @@ def main():
 
     program = ""
     if args.input:
-        for path in program:
-            if path.startswith("!"):
-                program += path
-                continue
-            with open(path, "r") as f:
+        if args.input.startswith("!"):
+            program += args.input
+        else:
+            with open(args.input, "r") as f:
                 program += f.read()
     else:
         while True:
