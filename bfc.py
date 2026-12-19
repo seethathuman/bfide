@@ -18,7 +18,6 @@ def compile_snippet(code: str) -> bytes:
     exe: list[int] = []     # final executable code
     stack: list[int] = []   # offsets for loops.
     for op in code:
-        print(op, end='')
         match op:
             case '>':
                 add(0x48, 0xFF) # INC
@@ -79,6 +78,32 @@ def compile_snippet(code: str) -> bytes:
 
                 add(0xB0)   # MOV Al,  ; syscall type
                 add(1)      # 1         ; write
+
+                add(0x0F, 0x05) # syscall
+
+                add(0x48, 0x96) # XCHG RAX, RSI ; restore rax = *[]char
+            case ',':
+                add([0x90] * 10)
+
+                add(0x48, 0x31) # XOR
+                add(0xFF)       # RDI, RDI  ; clear rdi
+
+                add(0x40, 0xB7)   # MOV DIL,  ; fd
+                add(0)      # 0         ; stdin
+
+                add(0x48, 0x96) # XCHG RAX, RSI ; rsi = *[]char
+
+                add(0x48, 0x31) # XOR
+                add(0xD2)   # RDX, RDX  ; clear rdx
+
+                add(0x40, 0xB2)   # MOV DIL,  ; len=1
+                add(1)      # 1
+
+                add(0x48, 0x31) # XOR
+                add(0xC0)   # RAX, RAX  ; clear rax
+
+                add(0xB0)   # MOV Al,  ; syscall type
+                add(0)      # 0        ; read
 
                 add(0x0F, 0x05) # syscall
 
