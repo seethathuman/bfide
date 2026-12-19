@@ -70,11 +70,11 @@ def assemble_elf(code: str) -> bytes:
     exe_init = bytearray([
         0x48, 0xB8, # MOV
     ])
-    exe_init.extend((0x1000_000).to_bytes(4, byteorder="little"))
+    exe_init.extend((0x1000_0000).to_bytes(8, byteorder="little"))
 
     exe_exit = bytearray([
         0x48, 0x0F, 0xB6, # MOVzx  ; move the selected byte to RDI, sign extended
-        0x07, # RDI, byte [RAX]    ; return code
+        0x38, # RDI, byte [RAX]    ; return code
 
         0x48, 0x31, # XOR   ; clear rax
         0xC0, # RAX, RAX
