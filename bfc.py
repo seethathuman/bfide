@@ -8,35 +8,36 @@ import argparse
 
 # compile_snippet brainfuck snippet
 def compile_snippet(code: str) -> bytes:
+    # Utility function for adding bytes
     def add(value: int | list[int], *args: int):
         if isinstance(value, int):
             value = [value]
         value.extend(args)
         exe.extend(value)
 
-    exe: list[int] = []
-    stack: list[int] = [] # offsets for [.
+    exe: list[int] = []     # final executable code
+    stack: list[int] = []   # offsets for loops.
     for op in code:
         print(op, end='')
         match op:
             case '>':
-                add(0x48, 0xFF)  # INC
-                add(0xC0)  # /0 EAX
+                add(0x48, 0xFF) # INC
+                add(0xC0)       # /0 EAX
             case '<':
-                add(0x48, 0xFF)  # DEC
-                add(0xC8)  # /1 EAX
+                add(0x48, 0xFF) # DEC
+                add(0xC8)       # /1 EAX
             case '+':
-                add(0xFE)  # INC
-                add(0x00)  # /0 [EAX]
+                add(0xFE)   # INC
+                add(0x00)   # /0 [EAX]
             case '-':
-                add(0xFE)  # DEC
-                add(0x08)  # /1 [EAX]
+                add(0xFE)   # DEC
+                add(0x08)   # /1 [EAX]
             case '[':
                 stack.append(len(exe))
 
-                add(0x80)  # CMP      <-- cmp_addr
-                add(0x38)  # /7 EAX,
-                add(0x00)  # 0x00
+                add(0x80)   # CMP      <-- cmp_addr
+                add(0x38)   # /7 EAX,
+                add(0x00)   # 0x00
 
                 add(0x0F, 0x84) # JZ
                 add([b for b in (0).to_bytes(4, byteorder="little")]) # rel32
@@ -51,11 +52,37 @@ def compile_snippet(code: str) -> bytes:
                 offset = (jmp_addr + 5) - cmp_addr
                 skip_addr = offset - 9
 
-                add(0xE9)  # JMP      <-- jmp_addr
+                add(0xE9)   # JMP      <-- jmp_addr
                 add([b for b in (-offset).to_bytes(4, byteorder="little", signed=True)])  # rel32
 
 
                 exe[cmp_addr + 5:cmp_addr+9] = [b for b in skip_addr.to_bytes(4, byteorder="little")]
+            case '.':
+                add([0x90] * 10)
+
+                add(0x48, 0x31) # XOR
+                add(0xFF)       # RDI, RDI  ; clear rdi
+
+                add(0x40, 0xB7)   # MOV DIL,  ; fd
+                add(1)      # 1         ; stdout
+
+                add(0x48, 0x96) # XCHG RAX, RSI ; rsi = *[]char
+
+                add(0x48, 0x31) # XOR
+                add(0xD2)   # RDX, RDX  ; clear rdx
+
+                add(0x40, 0xB2)   # MOV DIL,  ; len=1
+                add(1)      # 1
+
+                add(0x48, 0x31) # XOR
+                add(0xC0)   # RAX, RAX  ; clear rax
+
+                add(0xB0)   # MOV Al,  ; syscall type
+                add(1)      # 1         ; write
+
+                add(0x0F, 0x05) # syscall
+
+                add(0x48, 0x96) # XCHG RAX, RSI ; restore rax = *[]char
             case _:
                 log(DEBUG, f'bad {op}')
 
@@ -73,14 +100,14 @@ def assemble_elf(code: str) -> bytes:
     exe_init.extend((0x1000_0000).to_bytes(8, byteorder="little"))
 
     exe_exit = bytearray([
-        0x48, 0x0F, 0xB6, # MOVzx  ; move the selected byte to RDI, sign extended
-        0x38, # RDI, byte [RAX]    ; return code
+        0x48, 0x0F, 0xB6,   # MOVzx             ; move the selected byte to RDI, sign extended
+        0x38,               # RDI, byte [RAX]   ; RDI=return code
 
         0x48, 0x31, # XOR   ; clear rax
-        0xC0, # RAX, RAX
+        0xC0,       # RAX, RAX
 
-        0xB0, # MOV Al,     ; exit
-        60, # 0x3C (exit)
+        0xB0,   # MOV Al,   ; syscall type
+        60,     # 0x3C      ; exit
 
         0x0F, 0x05, # syscall
     ])
@@ -116,27 +143,28 @@ def assemble_elf(code: str) -> bytes:
 
     exe_segment = struct.pack(
         '<LL QQQQQQ',
-        1, # load this segment into memory
-        0b101, # RX
-        0, # file offset
-        0x8000_0000, # virtual address
-        0, # physical address, unused
-        len(exe), # bytes in the file
-        len(exe), # bytes in memory
-        0x1000, # alignment, page size
+        1,          # load this segment into memory
+        0b101,      # RX
+        0,          # file offset
+        0x8000_0000,# virtual address
+        0,          # physical address, unused
+        len(exe),   # bytes in the file
+        len(exe),   # bytes in memory
+        0x1000,     # alignment, page size
     )
     data_segment = struct.pack(
         '<LL QQQQQQ',
-        1, # load this segment into memory
-        0b110, # RW
-        0, # file offset
-        0x1000_0000, # virtual address
-        0, # physical address, unused
-        0, # bytes in the file
-        0x6FFF_FFFF, # bytes in memory
-        0x1000, # alignment, page size
+        1,          # load this segment into memory
+        0b110,      # RW
+        0,          # file offset
+        0x1000_0000,# virtual address
+        0,          # physical address, unused
+        0,          # bytes in the file
+        0x5FFF_FFFF,# bytes in memory
+        0x1000,     # alignment, page size
     )
 
+    # header + program header + code
     binary = elf_header + exe_segment + data_segment + exe
     return binary
 

@@ -25,14 +25,14 @@ so there are differences between many brainfuck interpreters available.
 
 This compiler attempts to be faithful to the original C compiler written for the Amiga.
 
-The tape is a 1MB array of unsigned bytes that over/underflow.
-The head does not wrap around, and will probably crash with a segmentation fault.
+The tape is a 1.5GB array of unsigned bytes that over/underflow.
+The head does not wrap around, and will probably crash with a segmentation fault if exceeded.
 
 `#` and other characters are not valid commands, and will be ignored.
 
 Reads from stdin after EOF are ignored and will not modify the tape.
 
-Loops in compiled binaries may not exceed 4GB. (good luck achieving that!) 
+Compiled binaries with loops may not exceed 2GB. (good luck achieving that!) 
 
 Unmatched `[`, or `]` will print a compiler warning but will be ignored in the final program.
 
